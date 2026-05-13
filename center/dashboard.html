@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head><meta charset="UTF-8"><title>Piano Deri Merkez V5.9</title><link rel="stylesheet" href="../assets/piano-theme.css"></head>
+<body>
+<div class="app">
+  <div class="app-brand"><div class="p">P</div><div class="name">PIANO DERİ</div><div class="sub">MERKEZ OPERASYON EKRANI</div></div>
+  <div id="apiWarning" class="notice" style="display:none"></div>
+  <div id="successBox" class="ok" style="display:none"></div>
+
+  <div class="center-layout">
+    <aside class="side-menu panel-card">
+      <button class="btn-gold" onclick="showSection('homeSection')">Ana Ekran</button>
+      <button class="btn-dark" onclick="showSection('manualSection')">Elle Rezervasyon</button>
+      <button class="btn-dark" onclick="showSection('staffSection')">Personel</button>
+      <button class="btn-dark" onclick="showSection('offSection')">İzinli Girişi</button>
+      <button class="btn-dark" onclick="location.href='../admin/admin.html'">Admin</button>
+      <button class="btn-dark" onclick="location.href='../hotel/login.html'">Otel Giriş</button>
+    </aside>
+
+    <main>
+      <section id="homeSection" class="section active">
+        <div class="panel-card">
+          <div class="grid grid3">
+            <div><label>Tarih Seç</label><input type="date" id="datePicker" onchange="loadAll()"></div>
+            <div style="align-self:end"><button class="btn-dark" onclick="loadAll()">Listeyi Yenile</button></div>
+          </div>
+        </div>
+        <div id="reservationList"></div>
+      </section>
+
+      <section id="manualSection" class="section">
+        <div class="panel-card">
+          <h2 id="manualTitle">Elle Rezervasyon</h2>
+          <input type="hidden" id="editResId">
+          <div class="grid grid4">
+            <input id="centerHotel" placeholder="Otel">
+            <input type="date" id="centerDate">
+            <input type="time" id="centerTime">
+            <select id="centerNation"><option>Russian</option><option>German</option><option>English</option><option>Turkish</option><option>Other</option></select>
+          </div>
+          <br>
+          <div class="grid grid4">
+            <input type="number" id="centerAdult" value="2" placeholder="Yetişkin">
+            <input type="number" id="centerChild" value="0" placeholder="Çocuk">
+            <input id="centerKart" placeholder="KART">
+            <input id="centerAyak" placeholder="AYAK">
+          </div>
+          <br>
+          <textarea id="centerNotes" placeholder="Not"></textarea>
+          <br><br>
+          <button class="btn-gold" onclick="saveCenterReservation()">KAYDET</button>
+          <button class="btn-dark" onclick="clearManualForm()">TEMİZLE</button>
+        </div>
+      </section>
+
+      <section id="staffSection" class="section">
+        <div class="panel-card">
+          <h2>Personel Yönetimi</h2>
+          <div class="grid grid2">
+            <input id="staffName" placeholder="Personel adı">
+            <button class="btn-gold" onclick="addStaff()">Personel Ekle</button>
+          </div>
+          <br>
+          <div id="allStaffList"></div>
+        </div>
+      </section>
+
+      <section id="offSection" class="section">
+        <div class="panel-card">
+          <h2>İzinli Personel Girişi</h2>
+          <label>İzin Tarihi</label>
+          <input type="date" id="offDate" onchange="renderStaff()">
+          <br><br>
+          <label>Personel</label>
+          <select id="offStaffSelect"></select>
+          <br><br>
+          <button class="btn-gold" onclick="makeOff(true)">İzinli Yap</button>
+          <button class="btn-dark" onclick="makeOff(false)">İzni Kaldır</button>
+        </div>
+      </section>
+    </main>
+
+    <aside>
+      <div class="panel-card">
+        <h2>Personel Durumu</h2>
+        <p>Seçilen tarih: <b id="selectedDateLabel"></b></p>
+        <h3>Boşta Olanlar</h3><div id="freeStaffList" class="staff-list"></div>
+        <h3>Programda Olanlar</h3><div id="busyStaffList" class="staff-list"></div>
+        <h3>İzinli Olanlar</h3><div id="offStaffList" class="staff-list"></div>
+        <h3>Tüm Personel</h3><div id="allStaffMini"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script src="../config/config.js"></script>
+<script src="../assets/common.js"></script>
+<script>
+showApiWarning();
+
+let reservations=[], staff=[];
+const today = new Date().toISOString().slice(0,10);
+datePicker.value=today; centerDate.value=today; offDate.value=today; centerTime.value="10:30";
+
+function showSuccess(msg){successBox.innerText=msg;successBox.style.display="block";setTimeout(()=>successBox.style.display="none",3500)}
+function showSection(id){document.querySelectorAll(".section").forEach(s=>s.classList.remove("active"));document.getElementById(id).classList.add("active")}
+
+async function loadAll(){
+  reservations = await apiGet("getReservations",{date:datePicker.value});
+  staff = await apiGet("getStaff");
+  selectedDateLabel.innerText = datePicker.value;
+  renderReservations();
+  renderStaff();
+}
+
+function isOff(s,d=datePicker.value){
+  return String(s.offDates||"").split(",").map(x=>x.trim()).filter(Boolean).includes(d);
+}
+
+function busyStaffSet(){
+  const u = new Set();
+  reservations.forEach(r=>{
+    const cancelled = r.status === "CANCELLED";
+    const exited = String(r.cikti).toUpperCase()==="TRUE";
+    if(!cancelled && !exited){
+      [r.staff1,r.staff2,r.staff3,r.staff4].filter(Boolean).forEach(x=>u.add(x));
+    }
+  });
+  return u;
+}
+
+function freeStaff(){
+  const u = busyStaffSet();
+  return staff.filter(s=>s.status==="ACTIVE" && !isOff(s) && !u.has(s.name));
+}
+
+function busyStaff(){
+  const u = busyStaffSet();
+  return staff.filter(s=>u.has(s.name));
+}
+
+function offStaff(){
+  return staff.filter(s=>isOff(s));
+}
+
+function staffOptions(current=""){
+  const names = freeStaff().map(s=>s.name);
+  if(current && !names.includes(current)) names.unshift(current);
+  return `<option value="">Boş</option>` + names.map(n=>`<option ${n===current?"selected":""}>${n}</option>`).join("");
+}
+
+function renderStaff(){
+  const free = freeStaff(), busy = busyStaff(), off = offStaff();
+  freeStaffList.innerHTML = free.length ? free.map(s=>`<span class="staff-pill staff-free">${s.name}</span>`).join("") : "Boşta personel yok.";
+  busyStaffList.innerHTML = busy.length ? busy.map(s=>`<span class="staff-pill staff-busy">${s.name}</span>`).join("") : "Programda personel yok.";
+  offStaffList.innerHTML = off.length ? off.map(s=>`<span class="staff-pill staff-off">${s.name}</span>`).join("") : "İzinli personel yok.";
+  allStaffMini.innerHTML = staff.length ? staff.map(s=>`<div>${s.name}</div>`).join("") : "Personel yok.";
+  allStaffList.innerHTML = staff.length ? staff.map(s=>`<div class="res-card"><b>${s.name}</b> ${isOff(s)?'<span class="badge off">İZİNLİ</span>':''}<div class="res-actions"><button class="btn-red" onclick="deleteStaff('${s.id}')">Sil</button></div></div>`).join("") : "Personel yok.";
+  offStaffSelect.innerHTML = staff.map(s=>`<option value="${s.id}">${s.name}</option>`).join("");
+}
+
+async function addStaff(){
+  if(!staffName.value.trim()) return alert("Personel adı yazın");
+  const r = await apiPost("addStaff",{name:staffName.value.trim()});
+  if(r.success){staffName.value="";showSuccess("Personel eklendi.");loadAll()}else alert(r.message||"Personel eklenemedi");
+}
+
+async function deleteStaff(id){
+  if(confirm("Personel silinsin mi?")){await apiGet("deleteStaff",{id});loadAll();}
+}
+
+async function makeOff(off){
+  if(!offStaffSelect.value) return alert("Personel seçin");
+  await apiPost("setStaffOff",{id:offStaffSelect.value,date:offDate.value,off});
+  datePicker.value = offDate.value;
+  showSuccess(off ? "Personel izinli yapıldı." : "Personel izni kaldırıldı.");
+  loadAll();
+}
+
+function badge(r){
+  if(r.status==="CANCELLED") return '<span class="badge cancelled">İPTAL</span>';
+  if(String(r.cikti).toUpperCase()==="TRUE") return '<span class="badge exited">ÇIKTI</span>';
+  if(String(r.girdi).toUpperCase()==="TRUE") return '<span class="badge entered">GİRDİ</span>';
+  if(r.status==="UPDATED") return '<span class="badge updated">UPDATED</span>';
+  return `<span class="badge pending">${r.status||"PENDING"}</span>`;
+}
+
+function renderReservations(){
+  const g = {};
+  reservations.forEach(r=>{if(!g[r.time]) g[r.time]=[]; g[r.time].push(r)});
+  reservationList.innerHTML = Object.keys(g).length ? Object.keys(g).sort().map(t=>`
+    <div class="time-title">${t}</div>
+    <div class="panel-card table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Girdi</th><th>Çıktı</th><th>ID</th><th>DATE</th><th>TIME</th><th>HOTEL</th>
+            <th>ADULT</th><th>CHILD</th><th>NATION</th><th>NOTES</th><th>STATUS</th>
+            <th>KART</th><th>AYAK</th><th>T1</th><th>T2</th><th>T3</th><th>T4</th><th>İşlem</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${g[t].map(r=>`
+            <tr>
+              <td><input type="checkbox" ${String(r.girdi).toUpperCase()==="TRUE"?"checked":""} onchange="updateGirdi('${r.id}',this.checked)" ${r.status==="CANCELLED"?"disabled":""}></td>
+              <td><input type="checkbox" ${String(r.cikti).toUpperCase()==="TRUE"?"checked":""} onchange="updateCikti('${r.id}',this.checked)" ${r.status==="CANCELLED"?"disabled":""}></td>
+              <td>${r.id}</td><td>${r.date}</td><td>${r.time}</td><td>${r.hotel}</td>
+              <td>${r.adult}</td><td>${r.child}</td><td>${r.nation}</td><td>${r.notes||""}</td><td>${badge(r)}</td>
+              <td><input class="compact-input" id="kart_${r.id}" value="${r.kart||""}" ${r.status==="CANCELLED"?"disabled":""}></td>
+              <td><input class="compact-input" id="ayak_${r.id}" value="${r.ayak||""}" ${r.status==="CANCELLED"?"disabled":""}></td>
+              <td><select class="staff-select" id="s1_${r.id}" ${r.status==="CANCELLED"?"disabled":""}>${staffOptions(r.staff1)}</select></td>
+              <td><select class="staff-select" id="s2_${r.id}" ${r.status==="CANCELLED"?"disabled":""}>${staffOptions(r.staff2)}</select></td>
+              <td><select class="staff-select" id="s3_${r.id}" ${r.status==="CANCELLED"?"disabled":""}>${staffOptions(r.staff3)}</select></td>
+              <td><select class="staff-select" id="s4_${r.id}" ${r.status==="CANCELLED"?"disabled":""}>${staffOptions(r.staff4)}</select></td>
+              <td class="action-cell">
+                <button class="btn-dark" onclick="saveOps('${r.id}')" ${r.status==="CANCELLED"?"disabled":""}>Kaydet</button>
+                <button class="btn-blue" onclick='editCenter(${JSON.stringify(r)})' ${r.status==="CANCELLED"?"disabled":""}>Düzelt</button>
+                <button class="btn-red" onclick="cancelReservation('${r.id}')" ${r.status==="CANCELLED"?"disabled":""}>İptal</button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>`).join("") : `<div class="panel-card">Seçilen tarihte rezervasyon yok.</div>`;
+}
+
+
+async function saveOps(id){
+  const st = [
+    document.getElementById("s1_"+id).value,
+    document.getElementById("s2_"+id).value,
+    document.getElementById("s3_"+id).value,
+    document.getElementById("s4_"+id).value
+  ].filter(Boolean);
+  if(new Set(st).size !== st.length) return alert("Aynı tezgahtar bir programa birden fazla seçilemez.");
+  await apiPost("updateReservationOps",{
+    id,
+    kart:document.getElementById("kart_"+id).value,
+    ayak:document.getElementById("ayak_"+id).value,
+    staff1:document.getElementById("s1_"+id).value,
+    staff2:document.getElementById("s2_"+id).value,
+    staff3:document.getElementById("s3_"+id).value,
+    staff4:document.getElementById("s4_"+id).value,
+    status:"UPDATED"
+  });
+  showSuccess("Program kaydedildi.");
+  loadAll();
+}
+
+function editCenter(r){
+  editResId.value = r.id;
+  manualTitle.innerText = "Rezervasyon Düzelt";
+  centerHotel.value = r.hotel;
+  centerDate.value = r.date;
+  centerTime.value = r.time;
+  centerAdult.value = r.adult;
+  centerChild.value = r.child;
+  centerNation.value = r.nation || "Russian";
+  centerNotes.value = r.notes || "";
+  centerKart.value = r.kart || "";
+  centerAyak.value = r.ayak || "";
+  showSection("manualSection");
+}
+
+function clearManualForm(){
+  editResId.value = "";
+  manualTitle.innerText = "Elle Rezervasyon";
+  centerHotel.value = "";
+  centerDate.value = today;
+  centerTime.value = "10:30";
+  centerAdult.value = 2;
+  centerChild.value = 0;
+  centerNation.value = "Russian";
+  centerNotes.value = "";
+  centerKart.value = "";
+  centerAyak.value = "";
+}
+
+async function saveCenterReservation(){
+  const body = {
+    id:editResId.value,
+    date:centerDate.value,
+    time:centerTime.value,
+    hotel:centerHotel.value,
+    adult:centerAdult.value,
+    child:centerChild.value,
+    nation:centerNation.value,
+    notes:centerNotes.value,
+    kart:centerKart.value,
+    ayak:centerAyak.value,
+    status: editResId.value ? "UPDATED" : "PENDING"
+  };
+  if(!body.hotel || !body.date || !body.time) return alert("Otel, tarih ve saat zorunlu.");
+  const r = editResId.value ? await apiPost("updateReservation",body) : await apiPost("addReservation",body);
+  if(r.success){
+    datePicker.value = body.date;
+    clearManualForm();
+    showSection("homeSection");
+    showSuccess(editResId.value ? "Rezervasyon düzeltildi." : "Rezervasyon kaydedildi.");
+    loadAll();
+  }else alert(r.message || "Kayıt yapılamadı.");
+}
+
+async function cancelReservation(id){
+  if(!confirm("Bu program iptal edilsin mi? Otel kullanıcısı da iptal durumunu görecek.")) return;
+  const r = await apiGet("cancelReservation",{id});
+  if(r.success){showSuccess("Program iptal edildi.");loadAll();}
+  else alert(r.message || "İptal yapılamadı.");
+}
+
+async function updateGirdi(id,checked){
+  await apiPost("updateReservationOps",{id,girdi:checked?"TRUE":"",status:checked?"IN_STORE":"PENDING"});
+  loadAll();
+}
+
+async function updateCikti(id,checked){
+  await apiPost("updateReservationOps",{id,cikti:checked?"TRUE":"",status:checked?"EXITED":"IN_STORE"});
+  loadAll();
+}
+
+loadAll();
+setInterval(loadAll,15000);
+</script>
+</body></html>
